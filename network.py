@@ -1,7 +1,12 @@
 """Модель сети и алгоритмы оценки пропускной способности.
 
 Здесь только математика, без интерфейса: загрузка топологии из JSON,
-проверка данных и расчёт максимального потока (алгоритм Эдмондса-Карпа).
+проверка данных и расчёт максимального потока.
+
+Основной метод расчёта — симплекс-метод для задачи линейного
+программирования (см. simplex.py). Алгоритм Эдмондса-Карпа
+(max_flow_edmonds_karp) сохранён как независимая сверка:
+оба метода должны давать одинаковую величину потока.
 
 Идея расчёта:
 - каждая линия (связь) имеет пропускную способность;
@@ -17,6 +22,8 @@
 
 import json
 from collections import deque
+
+from simplex import solve_max_flow as _simplex_solve
 
 
 # ---------------------------------------------------------------------------
@@ -196,8 +203,34 @@ def _reachable(graph, source):
 # Максимальный поток и минимальный разрез
 # ---------------------------------------------------------------------------
 
+def _validate_endpoints(topology, source, sink):
+    """Проверить источник и сток: разные узлы, оба есть в топологии."""
+    if source == sink:
+        raise ValueError("Источник и сток должны быть разными узлами")
+    ids = {node["id"] for node in topology["nodes"]}
+    if source not in ids:
+        raise ValueError(f"Неизвестный узел-источник {source!r}")
+    if sink not in ids:
+        raise ValueError(f"Неизвестный узел-сток {sink!r}")
+
+
+def max_flow_simplex(topology, source, sink):
+    """Найти максимальный поток от source к sink симплекс-методом.
+
+    Основной метод расчёта (см. simplex.py). Возвращает
+    (flow_value, flows, min_cut) — в том же виде, что и max_flow.
+    """
+    validate_topology(topology)
+    _validate_endpoints(topology, source, sink)
+    return _simplex_solve(topology, source, sink)
+
+
 def max_flow(topology, source, sink):
     """Найти максимальный поток от source к sink.
+
+    Основной метод — симплекс-метод (max_flow_simplex).
+    Алгоритм Эдмондса-Карпа доступен как max_flow_edmonds_karp
+    для независимой сверки результата.
 
     Возвращает (flow_value, flows, min_cut):
       flow_value — величина максимального потока;
@@ -210,14 +243,18 @@ def max_flow(topology, source, sink):
               Сумма пропускных способностей элементов разреза
               равна величине максимального потока.
     """
+    return max_flow_simplex(topology, source, sink)
+
+
+def max_flow_edmonds_karp(topology, source, sink):
+    """Найти максимальный поток алгоритмом Эдмондса-Карпа.
+
+    Независимая сверка для симплекс-метода: оба метода должны
+    давать одинаковую величину потока. Возвращает то же,
+    что и max_flow.
+    """
     validate_topology(topology)
-    if source == sink:
-        raise ValueError("Источник и сток должны быть разными узлами")
-    ids = {node["id"] for node in topology["nodes"]}
-    if source not in ids:
-        raise ValueError(f"Неизвестный узел-источник {source!r}")
-    if sink not in ids:
-        raise ValueError(f"Неизвестный узел-сток {sink!r}")
+    _validate_endpoints(topology, source, sink)
 
     graph, split_edges = _build_flow_network(topology)
     start = _out(source)  # поток начинается на выходе источника
